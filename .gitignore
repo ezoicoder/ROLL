@@ -174,3 +174,8 @@ log
 
 output/
 .vscode/
+
+### data
+data/gsm8k*
+data/boba*
+roll/pipeline/agentic/env/tau2/tau2_train/data/

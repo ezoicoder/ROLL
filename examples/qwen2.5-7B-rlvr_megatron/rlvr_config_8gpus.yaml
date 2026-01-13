@@ -54,6 +54,9 @@ dual_clip_loss: true
 norm_mean_type: ~
 norm_std_type: ~
 
+use_kl_loss: true
+kl_loss_coef: 0.001
+
 # data mask
 max_len_mask: true
 difficulty_mask: true

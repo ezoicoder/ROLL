@@ -651,18 +651,26 @@ class RLVRPipeline(BasePipeline):
 
                 batch = DataProto.concat(batch_list)
 
+                # Original implementation: skip training step when final_response_mask is all zeros
+                # if batch.batch["final_response_mask"].sum() == 0:
+                #     logger.info("Warning: final_response_mask.sum() == 0! Current step will be skipped.")
+                #     metrics_mgr.add_metric("mask/final_mask_sum_eq_0", 1)
+                #     metrics = metrics_mgr.get_metrics()
+                #     # do ckpt
+                #     self.state.step = global_step
+                #     self.state.log_history.append(metrics)
+                #     for domain, scheduler in self.generate_schedulers.items():
+                #         self.state.kv[f"scheduler_state_{domain}"] = ray.get(scheduler.get_scheduler_state.remote())
+                #     self.do_checkpoint(global_step=global_step)
+                #     self.tracker.log(values=metrics, step=global_step)
+                #     continue
+                # else:
+                #     metrics_mgr.add_metric("mask/final_mask_sum_eq_0", 0)
+
+                # New implementation: continue execution even when final_response_mask is all zeros
                 if batch.batch["final_response_mask"].sum() == 0:
-                    logger.info("Warning: final_response_mask.sum() == 0! Current step will be skipped.")
+                    logger.info("Warning: final_response_mask.sum() == 0! Continuing execution anyway.")
                     metrics_mgr.add_metric("mask/final_mask_sum_eq_0", 1)
-                    metrics = metrics_mgr.get_metrics()
-                    # do ckpt
-                    self.state.step = global_step
-                    self.state.log_history.append(metrics)
-                    for domain, scheduler in self.generate_schedulers.items():
-                        self.state.kv[f"scheduler_state_{domain}"] = ray.get(scheduler.get_scheduler_state.remote())
-                    self.do_checkpoint(global_step=global_step)
-                    self.tracker.log(values=metrics, step=global_step)
-                    continue
                 else:
                     metrics_mgr.add_metric("mask/final_mask_sum_eq_0", 0)
 

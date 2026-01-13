@@ -14,3 +14,19 @@ line-length = 119
 [tool.ruff.isort]
 lines-after-imports = 2
 known-first-party = ["roll"]
+
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "roll"
+version = "0.1.0"
+description = "ROLL: Reinforcement learning framework for large-model RL training"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["roll", "roll.*"]
+exclude = ["tests*", "mcore_adapter*", "docs*", "examples*", "output*", "assets*", "data*"]

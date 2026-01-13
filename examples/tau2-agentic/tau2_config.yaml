@@ -1,0 +1,180 @@
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+
+# ===== 训练/验证环境配置 =====
+
+
+# ===== 基础配置 =====
+exp_name: "tau2-qwen2.5-1.5b-instruct"
+seed: 1
+logging_dir: ./output/logs
+output_dir: ./output
+
+checkpoint_config:
+  type: file_system
+  output_dir: ./output/tau2_models/${exp_name}
+
+num_gpus_per_node: 8
+
+async_generation_ratio: 1
+
+# ===== 训练步数配置 =====
+max_steps: 100  # 先改小测试
+save_steps: 50
+logging_steps: 1
+eval_steps: 100000000000
+resume_from_checkpoint: false
+
+# ===== GPU分配说明 =====
+# GPU 0-1: User Simulator (Qwen2.5-14B, 需单独启动)
+# GPU 2-3: 训练 (Qwen2.5-1.5B-Instruct, TP=2)
+# GPU 4-7: Rollout (qwen2.5-1.5B-Instruct, 4个独立实例)
+
+# ===== Batch配置 =====
+rollout_batch_size: 8  # 减半 rollout batch，加速单次 episode
+sequence_length: 12768
+
+# ===== RL算法配置 =====
+ppo_epochs: 1
+adv_estimator: "grpo"
+value_clip: 0.5
+reward_clip: 10.0
+advantage_clip: 0.4
+dual_clip_loss: true
+
+# 标准化
+norm_mean_type: group
+norm_std_type: group
+whiten_advantages: true
+
+reward_normalization:
+  grouping: traj_group_id # 可以tags(env_type)/traj_group_id(group)/batch(rollout_batch)... group_by计算reward/adv
+  method: mean_std # asym_clip / identity / mean_std
+
+# ===== Tau2特定配置 =====
+tau2:
+  # User Simulator配置（需单独启动在GPU 0-1）
+  user_model: "/workspace/models/Qwen2.5-14B-Instruct"
+  user_base_url: "http://localhost:8000/v1"
+  user_api_key: "empty"
+  
+  # Judge配置（复用User Sim）
+  judge_model: "Qwen/Qwen2.5-14B-Instruct"
+  judge_base_url: "http://localhost:8000/v1"
+  judge_api_key: "empty"
+  
+  # 数据路径（相对于tau2环境）
+  db_path: null  # 将从数据集中获取
+  
+  # 训练参数
+  n_trajs: 1  # 每个task生成8条轨迹
+  reward_type: "all"  # db + action + nl_assertion
+  dynamic_filtering: true  # 过滤全成功/全失败
+  dump_dir: ./output/tau2_trajectories  # 轨迹保存路径
+
+# ===== 模型路径 =====
+pretrain: /workspace/models/Qwen2.5-1.5B-Instruct
+reward_pretrain: ${pretrain}
+
+# ===== Actor训练配置 (GPU 2-3, TP=2) =====
+actor_train:
+  model_args:
+    dtype: bf16
+    model_type: ~
+  training_args:
+    learning_rate: 1.0e-5  # 1.5B可以稍大
+    weight_decay: 0.01
+    per_device_train_batch_size: 1
+    gradient_accumulation_steps: 4 
+    warmup_steps: 1  # 改小避免与max_steps冲突
+    lr_scheduler_type: cosine
+  data_args:
+    template: qwen2_5
+  strategy_args:
+    strategy_name: megatron_train
+    strategy_config:
+      tensor_model_parallel_size: 2  # TP=2
+      pipeline_model_parallel_size: 1
+      sequence_parallel: true
+      use_distributed_optimizer: true
+      bf16: true
+      recompute_granularity: full
+  device_mapping: "list(range(2,4))"  # GPU 2-3
+  infer_batch_size: 1
+
+# ===== Actor推理配置 (GPU 4-7, 4个独立实例) =====
+actor_infer:
+  model_args:
+    dtype: bf16
+  generating_args:
+    max_new_tokens: 1024
+    top_p: 0.95
+    top_k: 100
+    num_beams: 1
+    temperature: 0.6 
+    num_return_sequences: 1
+  data_args:
+    template: qwen2_5
+  strategy_args:
+    strategy_name: sglang
+    strategy_config:
+      tp_size: 1  # 每个GPU独立
+      max_running_requests: 8
+      mem_fraction_static: 0.85
+      load_format: auto
+  device_mapping: "list(range(4,8))"  # GPU 4-7，4个独立实例
+  infer_batch_size: 1
+
+# ===== Reference模型配置 (复用训练GPU) =====
+reference:
+  model_args:
+    dtype: bf16
+    model_type: ~
+  data_args:
+    template: qwen2_5
+  strategy_args:
+    strategy_name: megatron_infer
+    strategy_config:
+      tensor_model_parallel_size: 2
+      pipeline_model_parallel_size: 1
+      bf16: true
+  device_mapping: "list(range(2,4))"  # GPU 2-3
+  infer_batch_size: 1
+
+# ===== EnvManager配置 =====
+custom_envs:
+  Tau2Airline:
+    env_type: tau2
+    env_manager_cls: roll.pipeline.agentic.env_manager.tau2_env_manager.Tau2EnvManager
+    env_config:
+      group_id: 0
+      user_model: ${tau2.user_model}
+      user_base_url: ${tau2.user_base_url}
+      user_api_key: ${tau2.user_api_key}
+      db_path: ${tau2.db_path}
+      n_trajs: ${tau2.n_trajs}
+      reward_type: ${tau2.reward_type}
+      max_context_length: ${sequence_length}
+      dataset_path: /workspace/ROLL/roll/pipeline/agentic/env/tau2/tau2_train/airline_repeat.jsonl
+      # Agent配置：是否使用推理模型（如DeepSeek-R1, QwQ-32B等）
+      # 普通指令模型（如Qwen2.5-1.5B-Instruct）应设为false
+      is_reasoning_model: false
+
+# ===== EnvManager Worker配置 =====
+train_env_manager:
+  num_env_groups: 2  # 总共2个task组
+  group_size: 8      # 每组8个episode
+  num_groups_partition: [2]  # Tafu2Airline占全部8组
+  tags: [Tau2Airline]
+
+val_batch_size: 0
+val_env_manager:
+  num_env_groups: 1  # 不再启动验证环境
+  group_size: 1
+  num_groups_partition: [1]
+  tags: [Tau2Airline]
+
+# ===== 数据集配置 =====
+

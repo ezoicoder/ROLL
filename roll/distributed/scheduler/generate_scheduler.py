@@ -878,13 +878,14 @@ class RequestScheduler:
         for i in range(self.infer_cluster.world_size):
             if len(self.inflight_requests[i]) == 0:
                 continue
-            ref = self.infer_cluster.workers[i].add_request.remote(
-                    command=GenerateRequestType.ABORT, data=DataProto(
-                        meta_info={"request_id": [request_id for request_id in self.inflight_requests[i].keys()]}
-                    )
-                )
-            futures.append(ref)
+            # Send individual abort requests instead of a list
             for request_id in self.inflight_requests[i].keys():
+                ref = self.infer_cluster.workers[i].add_request.remote(
+                        command=GenerateRequestType.ABORT, data=DataProto(
+                            meta_info={"request_id": request_id}
+                        )
+                    )
+                futures.append(ref)
                 futures.append(self.report_response(data=DataProto(meta_info={"request_id": request_id}), is_abort=True))
         # must await at last, because report_response will mut inflight_requests
         await asyncio.gather(*futures)

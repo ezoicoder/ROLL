@@ -1,0 +1,168 @@
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+
+exp_name: "deepseek-r1-distill-1.5B-boba-grpo-8gpu"
+seed: 1
+logging_dir: ./output/logs
+output_dir: ./output
+system_envs:
+  USE_MODELSCOPE: '1'
+
+checkpoint_config:
+  type: file_system
+  output_dir: /workspace/output/rl_models/${exp_name}
+
+num_gpus_per_node: 8
+
+max_steps: 200
+save_steps: 50
+logging_steps: 1
+eval_steps: 50  # Evaluate every 50 steps (same as save_steps)
+resume_from_checkpoint: false
+
+# Batch and sequence settings - optimized for 1.5B model on 8 GPUs
+rollout_batch_size: 24  # TP=2, PP=1, world_size=6 → DP_SIZE=3
+prompt_length: 1024
+response_length: 14000  # Reduced from 14000 to avoid OOM
+
+# Async generation settings
+async_generation_ratio: 1
+is_num_return_sequences_expand: true
+num_return_sequences_in_group: 4  # GRPO uses 4 samples per prompt
+ppo_epochs: 1
+adv_estimator: "grpo"  # Use GRPO (Group Relative Policy Optimization)
+
+# Clipping parameters
+value_clip: 0.5
+reward_clip: 10.0
+advantage_clip: 2.0
+dual_clip_loss: true
+
+# Normalization - GRPO style
+norm_mean_type: group  # Group-level mean normalization
+norm_std_type: group   # Group-level std normalization
+
+# Data masking
+max_len_mask: true
+difficulty_mask: false 
+error_max_len_clip: false
+
+# Data weighting
+difficulty_loss_weight: false
+length_loss_weight: false
+
+# Reward settings
+add_token_level_kl: false
+
+# Advantage settings
+whiten_advantages: true
+
+# Model paths
+pretrain: /workspace/models/DeepSeek-R1-Distill-Qwen-1.5B
+reward_pretrain: /workspace/models/DeepSeek-R1-Distill-Qwen-1.5B
+
+# Actor training configuration
+actor_train:
+  model_args:
+    dtype: bf16
+    model_type: ~
+  training_args:
+    learning_rate: 1.7e-5  # Match AReaL config
+    weight_decay: 0.017
+    per_device_train_batch_size: 1
+    gradient_accumulation_steps: 96  # (24 prompts × 4 responses) / 1 DP ranks = 96 samples/rank
+    warmup_steps: 1
+    num_train_epochs: 10
+  data_args:
+    template: qwen2_5  # DeepSeek-R1-Distill uses Qwen format
+    file_name:
+      - data/boba_106k_roll.jsonl
+    domain_interleave_probs:
+      math_rule: 1.0
+    dataset_dir: data
+    messages: messages
+    interleave_probs: "1.0"
+    preprocessing_num_workers: 8
+  strategy_args:
+    strategy_name: megatron_train
+    strategy_config:
+      tensor_model_parallel_size: 2
+      pipeline_model_parallel_size: 2
+      sequence_parallel: true
+      use_distributed_optimizer: true
+      apply_rope_fusion: true
+      overlap_grad_reduce: true  # Overlap grad reduce-scatter with backward in distributed optimizer
+      bias_activation_fusion: true
+      bf16: true
+      recompute_granularity: full
+  device_mapping: "list(range(0,4))"  # Training on GPU 0-3 (4 GPUs for TP)
+  infer_batch_size: 1
+
+# Actor inference configuration
+actor_infer:
+  model_args:
+    dtype: bf16
+  generating_args:
+    max_new_tokens: ${response_length}
+    top_p: 0.99
+    top_k: 100
+    num_beams: 1
+    temperature: 1.0  # Match AReaL config
+    num_return_sequences: ${num_return_sequences_in_group}
+  data_args:
+    template: qwen2_5
+  strategy_args:
+    strategy_name: sglang
+    strategy_config:
+      max_running_requests: 60
+      mem_fraction_static: 0.80  # 4090 24GB is sufficient for 1.5B model
+      load_format: dummy
+  device_mapping: "list(range(4,8))"  # Inference on GPU 4-7 (4 GPUs)
+  infer_batch_size: 1
+
+# Reference model configuration
+reference:
+  model_args:
+    dtype: bf16
+    model_type: ~
+  data_args:
+    template: qwen2_5
+  strategy_args:
+    strategy_name: megatron_infer
+    strategy_config:
+      tensor_model_parallel_size: 2
+      pipeline_model_parallel_size: 2
+      bf16: true
+  device_mapping: "list(range(0,4))"  # Reference model shares GPU 0-3 (4 GPUs for TP)
+  infer_batch_size: 1
+
+# Reward function configuration
+rewards:
+  math_rule:
+    worker_cls: roll.pipeline.rlvr.rewards.math_rule_reward_worker.MathRuleRewardWorker
+    model_args:
+      model_name_or_path: ${reward_pretrain}
+    data_args:
+      template: qwen2_5
+    tag_included: [boba]  # boba specific tag
+    world_size: 8  # Use all 8 GPUs for reward computation
+    infer_batch_size: 1
+
+# Validation dataset configuration (optional)
+# # If not provided, training will run without validation
+# validation:
+#   data_args:
+#     template: qwen2_5
+#     file_name:
+#       - data/boba_sft_100_roll.jsonl  # Use test set for validation
+#   generating_args:
+#     max_new_tokens: ${response_length}
+#     top_p: 0.6
+#     top_k: 50
+#     num_beams: 1
+#     temperature: 0.6
+#     num_return_sequences: 1  # Validation uses greedy/low temperature
+
+

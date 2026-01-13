@@ -153,7 +153,7 @@ class AgenticPipeline(BasePipeline):
                 batch: DataProto = DataProto()
                 batch.meta_info = {"global_step": global_step}
 
-                if global_step % self.pipeline_config.eval_steps == 0:
+                if global_step % self.pipeline_config.eval_steps == 0 and  self.pipeline_config.val_batch_size > 0 :
                     metrics.update(self.val(global_step=global_step))
 
                 with Timer(name="rollout", logger=None) as rollout_timer:

@@ -1,0 +1,171 @@
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+
+exp_name: "qwen0.5B-gsm8k-grpo-async-8gpu"
+seed: 42
+logging_dir: ./output/logs
+output_dir: ./output
+system_envs:
+  USE_MODELSCOPE: '1'
+
+checkpoint_config:
+  type: file_system
+  output_dir: /workspace/output/rl_models/${exp_name}
+
+num_gpus_per_node: 8  # Uses GPU 0-7 via CUDA_VISIBLE_DEVICES
+
+max_steps: 200
+save_steps: 50
+logging_steps: 1
+eval_steps: 91  # Evaluate every 50 steps (same as save_steps)
+resume_from_checkpoint: false
+
+# Batch and sequence settings - optimized for 1.5B model on 8 GPUs
+# Based on token distribution analysis:
+#   Prompt: avg=60, P99=128, max=212 -> set to 256 (safe margin)
+#   Response: avg=122, P99=287, max=453 -> set to 512 (for model generation)
+rollout_batch_size: 32  # Unified with Sync
+prompt_length: 256
+response_length: 512
+
+# Async generation settings
+async_generation_ratio: 2
+is_num_return_sequences_expand: true
+
+num_return_sequences_in_group: 8  # GRPO uses multiple samples per prompt
+ppo_epochs: 1
+adv_estimator: "grpo"  # Use GRPO (Group Relative Policy Optimization)
+use_kl_loss: true
+kl_loss_coef: 0.01
+loss_agg_mode: "seq-mean-token-mean"
+
+# ppo related
+# advantage
+whiten_advantages: true
+advantage_clip: 2.0
+dual_clip_loss: true
+# clip
+reward_clip: 10
+
+# # normalize
+# reward_norm: null
+# reward_shift: false
+# reward_scale: false
+
+# reward
+add_token_level_kl: false
+
+# normalize
+norm_mean_type: ~
+norm_std_type: ~
+
+# Data masking
+max_len_mask: true
+difficulty_mask: false  # GSM8K doesn't have difficulty labels
+error_max_len_clip: false
+
+
+# Model paths
+pretrain: /workspace/models/Qwen2.5-0.5B-Instruct
+reward_pretrain: /workspace/models/Qwen2.5-0.5B-Instruct
+
+# Actor training configuration - GPU 0,1 for training (2 GPUs)
+actor_train:
+  model_args:
+    dtype: bf16
+    model_type: ~
+  training_args:
+    learning_rate: 3.0e-6  # Reduced from 1.7e-5 for stability
+    weight_decay: 0.017
+    per_device_train_batch_size: 4
+    gradient_accumulation_steps: 32  # 4 * 2 GPUs * 32 = 256 (Unified with Sync)
+    warmup_steps: 3
+    num_train_epochs: 10
+  data_args:
+    template: qwen2_5
+    file_name:
+      - data/gsm8k_train.jsonl
+    domain_interleave_probs:
+      math_rule: 1.0
+    dataset_dir: data
+    messages: messages
+    interleave_probs: "1.0"
+    preprocessing_num_workers: 8
+  strategy_args:
+    strategy_name: megatron_train
+    strategy_config:
+      tensor_model_parallel_size: 1
+      pipeline_model_parallel_size: 1
+      sequence_parallel: false
+      use_distributed_optimizer: true  # Enable for multi-GPU training
+      apply_rope_fusion: true
+      overlap_grad_reduce: true  # Enable for better efficiency
+      bias_activation_fusion: true
+      bf16: true
+  device_mapping: "list(range(0,2))"  # Training on GPU 0,1
+  infer_batch_size: 16
+
+# Actor inference configuration - GPU 2-7 for inference (6 GPUs)
+actor_infer:
+  model_args:
+    dtype: bf16
+  generating_args:
+    max_new_tokens: ${response_length}
+    top_p: 0.99
+    top_k: 100
+    num_beams: 1
+    temperature: 1.0  # Match AReaL config
+    num_return_sequences: ${num_return_sequences_in_group}
+  data_args:
+    template: qwen2_5
+  strategy_args:
+    strategy_name: sglang
+    strategy_config:
+      mem_fraction_static: 0.85
+      load_format: dummy
+  device_mapping: "list(range(2,8))"  # Inference on GPU 2-7
+
+# Reference model configuration - shares with training GPUs
+reference:
+  model_args:
+    dtype: bf16
+    model_type: ~
+  data_args:
+    template: qwen2_5
+  strategy_args:
+    strategy_name: megatron_infer
+    strategy_config:
+      tensor_model_parallel_size: 1
+      pipeline_model_parallel_size: 1
+      bf16: true
+  device_mapping: "list(range(0,2))"  # Reference model shares GPU 0,1
+  infer_batch_size: 16
+
+# Reward function configuration
+rewards:
+  math_rule:
+    worker_cls: roll.pipeline.rlvr.rewards.math_rule_reward_worker.MathRuleRewardWorker
+    model_args:
+      model_name_or_path: ${reward_pretrain}
+    data_args:
+      template: qwen2_5
+    tag_included: [gsm8k]  # GSM8K specific tag
+    world_size: 8
+    infer_batch_size: 16
+
+# Validation dataset configuration
+validation:
+  data_args:
+    template: qwen2_5
+    file_name:
+      - data/gsm8k_test.jsonl  # Use test set for validation
+  generating_args:
+    max_new_tokens: ${response_length}
+    top_p: 0.6
+    top_k: 50
+    num_beams: 1
+    temperature: 0.0
+    num_return_sequences: 1  # Validation uses greedy/low temperature
+

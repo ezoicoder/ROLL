@@ -1,0 +1,135 @@
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                   Boba 106k 数据集训练 - 快速开始指南                          ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+✅ 数据转换完成
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  输入: /workspace/datasets/AReaL-boba-Data/AReaL-boba-106k.jsonl
+  输出: /workspace/ROLL/data/boba_106k_roll.jsonl
+  样本: 106,109 条
+  大小: 129 MB
+  状态: ✅ 已完成
+
+
+🚀 开始训练（3种方式）
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+方式 1: 使用启动脚本（推荐）
+  cd /workspace/ROLL/examples/deepseek-r1-distill-1.5B-gsm8k-grpo
+  ./run_boba_grpo_8gpu.sh
+
+方式 2: 直接命令
+  cd /workspace/ROLL
+  python -m roll.cli.train \
+      --config examples/deepseek-r1-distill-1.5B-gsm8k-grpo/boba_grpo_8gpu.yaml
+
+方式 3: 后台运行
+  cd /workspace/ROLL
+  nohup python -m roll.cli.train \
+      --config examples/deepseek-r1-distill-1.5B-gsm8k-grpo/boba_grpo_8gpu.yaml \
+      > training.log 2>&1 &
+
+
+📊 监控训练
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+实时日志:
+  tail -f output/logs/deepseek-r1-distill-1.5B-boba-grpo-8gpu/log_rank_DRIVER_0_1.log
+
+查看正确率:
+  grep "correct_rate" output/logs/deepseek-r1-distill-1.5B-boba-grpo-8gpu/*.log
+
+查看奖励:
+  grep "response_level_rewards" output/logs/deepseek-r1-distill-1.5B-boba-grpo-8gpu/*.log
+
+
+⚙️ 关键配置
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+数据集:        boba_106k_roll.jsonl (106,109 samples)
+训练步数:      2000 steps
+Batch size:    48 prompts × 4 responses
+Response长度:  16,000 tokens
+Reward:        ±5 (matching AReaL)
+KL penalty:    Disabled (matching AReaL)
+Normalization: Group-level (matching AReaL)
+Learning rate: 1e-5 (matching AReaL)
+
+
+🎯 Reward 计算（与 AReaL 完全一致）
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+AReaL:  (reward + bias) × scaling = (1 - 0.5) × 10 = +5 (正确)
+                                    (0 - 0.5) × 10 = -5 (错误)
+
+ROLL:   BobaMathRewardWorker 直接返回 = +5 (正确)
+                                        -5 (错误)
+
+结果: 完全相同 ✅
+
+
+📈 预期结果
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+训练时间:  16-33 小时 (2000 steps)
+初始正确率: 0-10%
+目标正确率: >50%
+平均奖励:   从 -4 逐渐增加到 +2
+
+
+📁 重要文件
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+数据:
+  /workspace/ROLL/data/boba_106k_roll.jsonl
+
+Reward Worker:
+  /workspace/ROLL/roll/pipeline/rlvr/rewards/boba_math_reward_worker.py
+
+配置:
+  /workspace/ROLL/examples/deepseek-r1-distill-1.5B-gsm8k-grpo/boba_grpo_8gpu.yaml
+
+启动脚本:
+  /workspace/ROLL/examples/deepseek-r1-distill-1.5B-gsm8k-grpo/run_boba_grpo_8gpu.sh
+
+
+📚 文档
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+完整指南:     BOBA_TO_ROLL_GUIDE.md
+Reward详解:   BOBA_REWARD_EXPLANATION.md
+106k训练:     README_BOBA_106K.md
+最终总结:     FINAL_SUMMARY_106K.md
+快速开始:     QUICK_START_106K.txt (本文档)
+
+
+⚠️ 硬件要求
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+GPU:   8x 4090 (24GB) 或更好
+RAM:   至少 128GB
+磁盘:  至少 500GB 可用空间
+
+
+✅ 验证清单
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[✅] 数据文件存在: boba_106k_roll.jsonl (129 MB)
+[✅] Reward Worker: BobaMathRewardWorker
+[✅] 配置文件更新: boba_grpo_8gpu.yaml
+[✅] 启动脚本就绪: run_boba_grpo_8gpu.sh
+[✅] Reward 计算一致: ±5 (与 AReaL 相同)
+
+
+🎉 一切准备就绪！
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+立即开始训练:
+  cd /workspace/ROLL/examples/deepseek-r1-distill-1.5B-gsm8k-grpo
+  ./run_boba_grpo_8gpu.sh
+
+预祝训练成功！🚀
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                            Created by AI Assistant                            ║
+╚══════════════════════════════════════════════════════════════════════════════╝

@@ -3,6 +3,7 @@ from importlib.util import find_spec
 from typing import Any, Optional
 
 from roll.utils.logging import get_logger
+import traceback
 
 
 logger = get_logger()
@@ -19,7 +20,9 @@ def can_import_class(class_path: str) -> bool:
         getattr(module, class_name)
         return True
     except Exception as e:
-        logger.error(f"Failed to import class {class_path}: {e}")
+        # 打印完整 traceback，便于定位到底是哪个模块/哪一行导入失败
+        tb_str = "".join(traceback.format_exception(type(e), e, e.__traceback__))
+        logger.error(f"Failed to import class {class_path}: {e}\n{tb_str}")
         return False
 
 
